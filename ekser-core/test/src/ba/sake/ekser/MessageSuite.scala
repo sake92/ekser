@@ -28,6 +28,13 @@ class MessageSuite extends munit.FunSuite {
     assert(Message.fromJsonAst(both.parseJson[Json]).isLeft)
   }
 
+  test("a parse error's message is one line, without the input echoed back") {
+    val Left(error) = Message.parse("{nope"): @unchecked
+    assertEquals(error.code, RpcError.ParseErrorCode)
+    assert(!error.message.contains("\n"), error.message)
+    assert(error.message.startsWith("Parse error: "), error.message)
+  }
+
   test("a malformed error object is kept as data") {
     val error = RpcError.fromJsonAst("""{"code": "x"}""".parseJson[Json])
     assertEquals(error.code, RpcError.InternalErrorCode)

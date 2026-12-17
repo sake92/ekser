@@ -85,7 +85,10 @@ object Message {
   /** Parses a payload, which is a single message or a batch. */
   def parse(text: String): Either[RpcError, Json] =
     try Right(text.parseJson[Json])
-    catch { case NonFatal(e) => Left(RpcError.parseError(String.valueOf(e.getMessage))) }
+    catch {
+      // the parser's first line says what's wrong; the rest repeats the input with a caret under the error
+      case NonFatal(e) => Left(RpcError.parseError(String.valueOf(e.getMessage).linesIterator.nextOption().getOrElse("")))
+    }
 
   def write(json: Json): String = json.toJson()
 
