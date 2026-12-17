@@ -136,8 +136,8 @@ trait RpcClient:                        // what generated XClient code calls
   def request(method: String, params: Option[Json]): Json
   def notify(method: String, params: Option[Json]): Unit
 
-final class Peer(conn: Connection, handler: RpcHandler, framing: Framing = Framing.NewlineDelimited,
-                 timeout: Option[Duration] = None) extends RpcClient, AutoCloseable
+final class Peer(conn: Connection, handler: RpcHandler = RpcHandler.methodNotFound,
+                 framing: Framing = Framing.NewlineDelimited, name: String = "ekser-peer") extends RpcClient, AutoCloseable
 ```
 
 `Peer` is the POC's `Peer.scala`, generalized: one reader thread, `id` correlation for outgoing requests, a virtual
@@ -146,7 +146,8 @@ thread per incoming request, serialized writes, and pending calls failed when th
 JDK transports (`src-jvm`):
 
 ```scala
-object Stdio:      def connection(): Connection                                // a process as a server
+object Stdio:      def connection(redirectSystemOut: Boolean = true): Connection // this process as a server
+                   def launch(command: Seq[String]): Connection                  // a child process as a server
 object UnixSocket: def connect(path: Path): Connection
                    def serve(path: Path)(onConnect: Connection => Unit): RunningServer
 object Tcp:        def connect(host: String, port: Int): Connection
@@ -192,7 +193,7 @@ UnixSocket.serve(path) { conn => Peer(conn, RpcHandler.exceptions(handler)) }
 1. ✅ **Core protocol:** `RpcId`, `Message`, `RpcError`/`RpcException`, `MessageCodec`, `RpcParams`, `RpcResult`,
    `RpcHandler` with its exceptions and logging middleware, `Dispatcher` with batches. Unit tests for every error code
    and the batch edge cases.
-2. **Peer and transports:** `Framing` (newline-delimited and Content-Length), `Peer`, `Stdio`, `UnixSocket`, `Tcp`.
+2. ✅ **Peer and transports:** `Framing` (newline-delimited and Content-Length), `Peer`, `Stdio`, `UnixSocket`, `Tcp`.
    End-to-end tests over in-memory pipes and a Unix socket: concurrent calls on one connection, server push, closed
    connections.
 3. **Cancellation:** `$/cancelRequest` incoming and outgoing, plus client timeouts.
