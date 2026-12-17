@@ -1,0 +1,48 @@
+name: Release
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+
+env:
+  DEDER_SONATYPE_PGP_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
+  DEDER_SONATYPE_PGP_SECRET: ${{ secrets.PGP_SECRET }}
+  DEDER_SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
+  DEDER_SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
+
+jobs:
+  tests:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      checks: write # ci.yml's test job publishes the JUnit test report
+  publish:
+    needs: tests
+    if: github.repository == 'sake92/ekser'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: coursier/cache-action@v7
+        with:
+          extraFiles: deder.pkl
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Set up Homebrew
+        uses: Homebrew/actions/setup-homebrew@main
+      - name: Install deder
+        run: brew install sake92/tap/deder
+      - name: Publish to Maven Central
+        run: deder exec -t publish -m '~%-test%'
+      - name: Deder output
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: deder-logs
+          path: .deder/logs/server.log

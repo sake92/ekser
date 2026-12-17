@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches: main
+  pull_request:
+  workflow_call: # allow this workflow to be called from other workflows (release.yml)
+
+# A newer push to the same branch/PR cancels the older run. Release tags get their own group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    # Fail instead of hanging on stuck dependency downloads.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      checks: write # publish the JUnit test report
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: coursier/cache-action@v7
+        with:
+          extraFiles: deder.pkl
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Set up Homebrew
+        uses: Homebrew/actions/setup-homebrew@main
+      - name: Install deder
+        run: brew install sake92/tap/deder
+      - name: Compile
+        run: deder exec -t compile
+      - name: Test
+        run: deder exec -t test
+      - name: Publish Test Report
+        uses: mikepenz/action-junit-report@v6
+        if: success() || failure() # always run even if the previous step fails
+        with:
+          check_name: Test Report
+          report_paths: '.deder/out/**/reports/junit/TEST-*.xml'
+      - name: Deder output
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: deder-logs
+          path: .deder/logs/server.log
+  publish-snapshots:
+    name: publish snapshots
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'sake92/ekser'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Queue snapshot publishes so an older commit can't overwrite a newer one mid-flight.
+    concurrency:
+      group: publish-snapshots
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      # Git-derived versions are always -SNAPSHOT, even if a release tag is pushed mid-run.
+      DEDER_VERSION_SNAPSHOT: true
+      DEDER_SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
+      DEDER_SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: coursier/cache-action@v7
+        with:
+          extraFiles: deder.pkl
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Set up Homebrew
+        uses: Homebrew/actions/setup-homebrew@main
+      - name: Install deder
+        run: brew install sake92/tap/deder
+      - name: Publish snapshots
+        run: deder exec -t publish -m '~%-test%'
+      - name: Deder output
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: deder-logs
+          path: .deder/logs/server.log

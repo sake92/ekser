@@ -9,7 +9,19 @@ A simple JSON-RPC 2.0 framework for Scala 3, in the spirit of [Sharaf](https://g
 - Newline-delimited or LSP/BSP-style `Content-Length` framing
 - JSON with [Tupson](https://github.com/sake92/tupson)
 
-Not released yet. To see how the pieces connect, read [ARCHITECTURE.md](ARCHITECTURE.md).
+Not released yet, but every push to `main` publishes snapshots. To see how the pieces connect, read
+[ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Installation
+
+Snapshots are in the Sonatype snapshot repository (`https://central.sonatype.com/repository/maven-snapshots/`):
+
+```scala
+//> using repository https://central.sonatype.com/repository/maven-snapshots/
+//> using dep ba.sake::ekser-core:0.1.0-SNAPSHOT
+//> using dep ba.sake::ekser-sharaf:0.1.0-SNAPSHOT // HTTP server
+//> using dep ba.sake::ekser-sttp:0.1.0-SNAPSHOT   // HTTP client
+```
 
 ## Modules
 

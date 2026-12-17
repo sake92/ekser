@@ -48,6 +48,13 @@ deder exec -t publishLocal                          # publish locally
 - Exceptions other than `RpcException` become -32603 without details; never send exception messages to clients.
 - Logging is Scribe, not SLF4J or `println`. `Stdio` servers must not print to stdout.
 
+## Release
+
+- Pushes to `main` publish snapshots (`0.1.0-SNAPSHOT`, derived from git) to the Sonatype snapshot repository, after
+  the tests pass (`.github/workflows/ci.yml`).
+- Releases are tag-based: `./scripts/release.sh <X.Y.Z>` commits, tags and pushes; `release.yml` tests and publishes
+  to Maven Central.
+
 ## Conventions
 
 - Never commit specs or plans.
