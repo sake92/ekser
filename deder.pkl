@@ -2,9 +2,9 @@ amends "https://sake92.github.io/deder/config/v0.24.0/DederProject.pkl"
 
 local const versions = new {
   scala = "3.9.0"
-  tupson = "0.34.0" // what sharaf 0.25.0 is built with; 0.36.0 changed writeJson binary-incompatibly
+  tupson = "0.36.0" // must match what sharaf is built with, or HTTP tests fail with NoSuchMethodError
   scribe = "3.19.1"
-  sharaf = "0.25.0"
+  sharaf = "0.25.1-SNAPSHOT"
   sttp = "4.0.27"
   munit = "1.3.6"
   lsp4j = "1.0.0" // interop tests only
