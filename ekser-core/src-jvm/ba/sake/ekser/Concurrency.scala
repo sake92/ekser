@@ -3,9 +3,13 @@ package ba.sake.ekser
 /** Platform-specific concurrency. The JVM uses virtual threads. */
 private[ekser] object Concurrency {
 
-  /** Starts `body` on a new virtual thread. */
+  /** Starts `body` on a new virtual thread. Virtual threads are daemon threads: they don't keep the process alive. */
   def spawn(name: String)(body: => Unit): Thread =
     Thread.ofVirtual().nn.name(name).nn.start(() => body).nn
+
+  /** Starts `body` on a new platform thread that keeps the process alive, like a server's accept loop. */
+  def spawnNonDaemon(name: String)(body: => Unit): Thread =
+    Thread.ofPlatform().nn.name(name).nn.daemon(false).nn.start(() => body).nn
 
   /** Runs the tasks concurrently and returns their results in order. */
   def parallel[A](tasks: Seq[() => A]): Seq[A] =

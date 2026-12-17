@@ -114,7 +114,8 @@ class DispatcherSuite extends munit.FunSuite {
   }
 
   test("batch: invalid entries") {
-    val invalid = """{"jsonrpc": "2.0", "error": {"code": -32600, "message": "Invalid Request: expected an object"}, "id": null}"""
+    val invalid =
+      """{"jsonrpc": "2.0", "error": {"code": -32600, "message": "Invalid Request: expected an object"}, "id": null}"""
     check("[1]", Some(s"[$invalid]"))
     check("[1,2,3]", Some(s"[$invalid,$invalid,$invalid]"))
   }

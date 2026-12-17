@@ -61,9 +61,13 @@ class CancellationSuite extends munit.FunSuite {
 
   test("interrupting the calling thread cancels the request") {
     withPeers { (client, slow) =>
-      val caller = Thread.ofVirtual().nn.start { () =>
-        intercept[InterruptedException](client.request("sleep", None))
-      }.nn
+      val caller = Thread
+        .ofVirtual()
+        .nn
+        .start { () =>
+          intercept[InterruptedException](client.request("sleep", None))
+        }
+        .nn
       assert(slow.started.await(2, TimeUnit.SECONDS))
       caller.interrupt()
       caller.join(2000)
@@ -104,7 +108,10 @@ class CancellationSuite extends munit.FunSuite {
     try {
       for i <- 1 to 200 do {
         assertEquals(client.request("quick", None), Json.Str("quick"): Json)
-        client.notify(Peer.CancelRequest, Some(Json.Obj(scala.collection.immutable.VectorMap("id" -> Json.Num(i.toString)))))
+        client.notify(
+          Peer.CancelRequest,
+          Some(Json.Obj(scala.collection.immutable.VectorMap("id" -> Json.Num(i.toString))))
+        )
       }
       assertEquals(client.request("quick", None), Json.Str("quick"): Json)
     } finally { client.close(); server.close() }
@@ -115,7 +122,13 @@ class CancellationSuite extends munit.FunSuite {
     val (a, b) = TestConnections.pipes()
     val server = Peer(a, slow.handler)
     val client = Peer(b)
-    Thread.ofVirtual().nn.start(() => try client.request("sleep", None) catch { case _: RpcException => () })
+    Thread
+      .ofVirtual()
+      .nn
+      .start(() =>
+        try client.request("sleep", None)
+        catch { case _: RpcException => () }
+      )
     assert(slow.started.await(2, TimeUnit.SECONDS))
     server.close()
     assert(slow.interrupted.await(2, TimeUnit.SECONDS))

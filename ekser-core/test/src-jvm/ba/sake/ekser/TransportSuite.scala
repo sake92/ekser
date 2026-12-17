@@ -35,6 +35,16 @@ class TransportSuite extends munit.FunSuite {
     finally { client.close(); server.close() }
   }
 
+  test("a running server keeps the process alive: its accept thread isn't a daemon") {
+    def acceptThreads = Thread.getAllStackTraces.nn.keySet.nn.toArray.toSeq
+      .collect { case t: Thread if t.getName == "ekser-tcp-accept" => t }
+    val server = Tcp.serve("127.0.0.1", 0)(conn => conn.close())
+    try {
+      assert(acceptThreads.nonEmpty)
+      assert(acceptThreads.forall(t => !t.isDaemon))
+    } finally server.close()
+  }
+
   test("a child process over stdio") {
     // `cat` sends our own request back, so this peer answers it and then gets its own answer: one round trip each way
     val peer = Peer(Stdio.launch(Seq("cat")), echo)

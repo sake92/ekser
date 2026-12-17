@@ -14,7 +14,7 @@ object UnixSocket {
   }
 
   /** Listens on `path`, replacing a stale socket file, and calls `onConnect` on a new thread for every connection.
-    * Closing the server deletes the socket file.
+    * The server keeps the process alive until it's closed, which also deletes the socket file.
     */
   def serve(path: Path)(onConnect: Connection => Unit): RunningServer = {
     Files.deleteIfExists(path)

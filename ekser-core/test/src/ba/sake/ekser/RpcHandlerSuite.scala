@@ -7,9 +7,9 @@ class RpcHandlerSuite extends munit.FunSuite {
   test("exceptions maps known exceptions and leaves the rest to the dispatcher") {
     val inner: RpcHandler = ctx =>
       ctx.method match {
-        case "bad"  => throw IllegalArgumentException("age must be positive")
-        case "rpc"  => throw RpcException(RpcError(-32001, "custom"))
-        case _      => throw IllegalStateException("other")
+        case "bad" => throw IllegalArgumentException("age must be positive")
+        case "rpc" => throw RpcException(RpcError(-32001, "custom"))
+        case _     => throw IllegalStateException("other")
       }
     val handler = RpcHandler.exceptions(inner) { case e: IllegalArgumentException =>
       RpcError.invalidParams(String.valueOf(e.getMessage))
@@ -23,7 +23,9 @@ class RpcHandlerSuite extends munit.FunSuite {
   }
 
   test("logging passes results and errors through") {
-    val handler = RpcHandler.logging(ctx => if ctx.method == "ok" then Json.Num("1") else throw RpcException(RpcError.methodNotFound(ctx.method)))
+    val handler = RpcHandler.logging(ctx =>
+      if ctx.method == "ok" then Json.Num("1") else throw RpcException(RpcError.methodNotFound(ctx.method))
+    )
     assertEquals(handler.handle(RpcContext("ok", None, Some(RpcId(1)))), Json.Num("1"))
     assertEquals(intercept[RpcException](handler.handle(RpcContext("x", None))).error.code, RpcError.MethodNotFoundCode)
   }

@@ -10,7 +10,10 @@ class RpcParamsSuite extends munit.FunSuite {
     assertEquals(intercept[RpcException](body).error.code, RpcError.InvalidParamsCode)
 
   test("byPosition drops trailing absent params and fills gaps with null") {
-    assertEquals(RpcParams.byPosition(RpcParams.encode(1), None, RpcParams.encode(3), None), Some("[1,null,3]".parseJson[Json]))
+    assertEquals(
+      RpcParams.byPosition(RpcParams.encode(1), None, RpcParams.encode(3), None),
+      Some("[1,null,3]".parseJson[Json])
+    )
     assertEquals(RpcParams.byPosition(None, None), None)
   }
 
@@ -22,7 +25,8 @@ class RpcParamsSuite extends munit.FunSuite {
   }
 
   test("a reader reads by name or by position") {
-    for params <- Seq("""{"pet": {"name": "rex", "tag": null}, "limit": 3}""", """[{"name": "rex", "tag": null}, 3]""") do {
+    for params <- Seq("""{"pet": {"name": "rex", "tag": null}, "limit": 3}""", """[{"name": "rex", "tag": null}, 3]""")
+    do {
       val p = RpcParams.reader(Some(params.parseJson[Json]), ParamStructure.Either, "pet", "limit")
       assertEquals(p.required[Pet]("pet"), Pet("rex", None))
       assertEquals(p.optional[Int]("limit"), Some(3))

@@ -44,7 +44,8 @@ private[ekser] object SocketTransport {
     val server = ServerSocketChannel.open(family).nn
     server.bind(bindTo)
     val open = ConcurrentHashMap.newKeySet[Connection]().nn
-    Concurrency.spawn(s"$name-accept") {
+    // a non-daemon thread, so a running server keeps the process alive until it's closed
+    Concurrency.spawnNonDaemon(s"$name-accept") {
       try
         while true do {
           val channel = server.accept().nn

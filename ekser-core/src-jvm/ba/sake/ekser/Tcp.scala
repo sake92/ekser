@@ -14,6 +14,7 @@ object Tcp {
 
   /** Listens on `host:port` (port 0 picks a free one; see `address`) and calls `onConnect` on a new thread for every
     * connection.
+    * The server keeps the process alive until it's closed.
     */
   def serve(host: String, port: Int)(onConnect: Connection => Unit): RunningServer = {
     val address = InetSocketAddress(host, port)

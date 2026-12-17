@@ -99,7 +99,10 @@ class PeerSuite extends munit.FunSuite {
 
   test("error responses become RpcException with code, message and data") {
     withPeers(Framing.NewlineDelimited) { (client, _, _) =>
-      assertEquals(intercept[RpcException](client.request("fail", None)).error, RpcError(-32001, "nope", Some(Json.Str("details"))))
+      assertEquals(
+        intercept[RpcException](client.request("fail", None)).error,
+        RpcError(-32001, "nope", Some(Json.Str("details")))
+      )
       assertEquals(intercept[RpcException](client.request("nope", None)).error.code, RpcError.MethodNotFoundCode)
     }
   }
@@ -109,9 +112,13 @@ class PeerSuite extends munit.FunSuite {
     val started = CountDownLatch(1)
     val server = Peer(a, _ => { started.countDown(); Thread.sleep(10_000); Json.Null })
     val client = Peer(b)
-    val pending = Thread.ofVirtual().nn.start { () =>
-      assertEquals(intercept[RpcException](client.request("hang", None)).error.code, RpcError.InternalErrorCode)
-    }.nn
+    val pending = Thread
+      .ofVirtual()
+      .nn
+      .start { () =>
+        assertEquals(intercept[RpcException](client.request("hang", None)).error.code, RpcError.InternalErrorCode)
+      }
+      .nn
     assert(started.await(2, TimeUnit.SECONDS))
     server.close()
     pending.join(2000)
@@ -132,7 +139,9 @@ class PeerSuite extends munit.FunSuite {
         reader.readLine().nn.parseJson[Json]
       }
       assertEquals(
-        roundTrip("""[{"jsonrpc":"2.0","method":"add","params":[1,2],"id":1},{"jsonrpc":"2.0","method":"log","params":["x"]}]"""),
+        roundTrip(
+          """[{"jsonrpc":"2.0","method":"add","params":[1,2],"id":1},{"jsonrpc":"2.0","method":"log","params":["x"]}]"""
+        ),
         """[{"jsonrpc":"2.0","result":3,"id":1}]""".parseJson[Json]
       )
       val Json.Obj(parseError) = roundTrip("{nope"): @unchecked
