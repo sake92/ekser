@@ -39,7 +39,9 @@ final class Dispatcher(handler: RpcHandler) {
     val result =
       try Right(handler.handle(RpcContext(call.method, call.params, id, peer, cancellation)))
       catch {
-        case e: RpcException => Left(e.error)
+        case e: RpcException                         => Left(e.error) // throwIfCancelled gives -32800 itself
+        case _: InterruptedException                 => Left(cancelledOr(cancellation, RpcError.internalError))
+        case NonFatal(_) if cancellation.isCancelled => Left(RpcError.requestCancelled) // e.g. interrupted I/O
         case NonFatal(e) =>
           scribe.error(s"JSON-RPC method ${call.method} failed", e)
           Left(RpcError.internalError)
@@ -51,6 +53,9 @@ final class Dispatcher(handler: RpcHandler) {
         None
     }
   }
+
+  private def cancelledOr(cancellation: Cancellation, error: RpcError): RpcError =
+    if cancellation.isCancelled then RpcError.requestCancelled else error
 
   private def dispatchOne(json: Json, peer: Option[RpcClient]): Option[Message.Response] =
     Message.fromJsonAst(json) match {

@@ -1,11 +1,11 @@
 package ba.sake.ekser
 
-import java.io.{BufferedInputStream, BufferedOutputStream, IOException}
-import java.util.concurrent.ConcurrentHashMap
+import java.io.{BufferedInputStream, BufferedOutputStream}
+import java.util.concurrent.{ConcurrentHashMap, CountDownLatch, LinkedBlockingQueue, TimeUnit}
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.locks.ReentrantLock
-import scala.concurrent.{Await, Promise}
-import scala.concurrent.duration.Duration
+import scala.concurrent.{Await, Promise, TimeoutException}
+import scala.concurrent.duration.{Duration, FiniteDuration}
+import scala.collection.immutable.VectorMap
 import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
 import ba.sake.tupson.*
@@ -17,6 +17,11 @@ import ba.sake.tupson.*
   *   - every incoming call runs on its own (virtual) thread, so a slow handler doesn't block the connection
   *   - handlers get this peer as `ctx.peer`, to call back the other side
   *   - when the connection ends, pending requests fail with [[RpcException]]
+  *   - cancellation, LSP style: `$/cancelRequest` with `{"id": ...}` cancels an incoming call (see [[Cancellation]]);
+  *     an outgoing request sends it when it times out or when the calling thread is interrupted
+  *
+  * @param requestTimeout
+  *   the default for [[request]]; `None` waits forever
   *
   * The peer starts reading as soon as it's created.
   */
@@ -24,27 +29,46 @@ final class Peer(
     connection: Connection,
     handler: RpcHandler = RpcHandler.methodNotFound,
     framing: Framing = Framing.NewlineDelimited,
-    name: String = "ekser-peer"
+    name: String = "ekser-peer",
+    requestTimeout: Option[FiniteDuration] = None
 ) extends RpcClient,
       AutoCloseable {
 
   private val dispatcher = Dispatcher(handler)
   private val in = BufferedInputStream(connection.in)
   private val out = BufferedOutputStream(connection.out)
-  private val writeLock = ReentrantLock()
+  private val outbox = LinkedBlockingQueue[Option[String]]() // None stops the writer
   private val nextId = AtomicLong(1)
   private val pending = ConcurrentHashMap[RpcId, Promise[Either[RpcError, Json]]]()
+  private val inFlight = ConcurrentHashMap[RpcId, (Thread, Cancellation)]()
   private val closedPromise = Promise[Unit]()
+  private val writerDone = CountDownLatch(1)
   @volatile private var closed = false
 
-  def request(method: String, params: Option[Json]): Json = {
+  def request(method: String, params: Option[Json]): Json = request(method, params, requestTimeout)
+
+  /** Like [[request]], with its own timeout. When it runs out, or when the calling thread is interrupted, the request
+    * is cancelled with `$/cancelRequest` and a response that comes later is ignored. A timeout throws
+    * [[RpcException]] with -32800; an interrupt throws [[InterruptedException]].
+    */
+  def request(method: String, params: Option[Json], timeout: Option[FiniteDuration]): Json = {
     val id = RpcId(nextId.getAndIncrement())
     val response = Promise[Either[RpcError, Json]]()
     pending.put(id, response)
     try {
       if closed then throw connectionClosed
       send(Message.Request(id, method, params))
-      Await.result(response.future, Duration.Inf).fold(e => throw RpcException(e), identity)
+      val result =
+        try Await.result(response.future, timeout.getOrElse(Duration.Inf))
+        catch {
+          case _: TimeoutException =>
+            cancel(id)
+            Left(RpcError(RpcError.RequestCancelledCode, s"Request cancelled: no response within ${timeout.get}"))
+          case e: InterruptedException =>
+            cancel(id)
+            throw e
+        }
+      result.fold(e => throw RpcException(e), identity)
     } finally pending.remove(id)
   }
 
@@ -58,7 +82,8 @@ final class Peer(
   /** Blocks until the connection ends, e.g. in a server's `main`. */
   def awaitClosed(): Unit = Await.result(closedPromise.future, Duration.Inf)
 
-  override def close(): Unit = shutdown()
+  /** Sends what's already queued (waiting at most 2 seconds), then closes the connection. */
+  override def close(): Unit = shutdown(graceful = true)
 
   /* ---- incoming ---- */
 
@@ -72,7 +97,7 @@ final class Peer(
     } catch {
       case NonFatal(e) if !closed => scribe.warn(s"$name: connection failed: $e")
       case NonFatal(_)            => () // closed by us
-    } finally shutdown()
+    } finally shutdown(graceful = false)
 
   private def receive(text: String): Unit =
     Message.parse(text) match {
@@ -87,49 +112,95 @@ final class Peer(
           case Right(Message.Response(id, result)) =>
             Option(pending.get(id)) match {
               case Some(promise) => promise.trySuccess(result)
-              case None          => scribe.warn(s"$name: response for unknown id ${id.toJsonAst.toJson()}")
+              case None          => scribe.debug(s"$name: response for unknown or cancelled id ${id.toJsonAst.toJson()}")
             }
-          case Right(call: Message.Call) =>
-            Concurrency.spawn(s"$name-${call.method}") {
-              dispatcher.dispatch(call, Some(this)).foreach(sendSafely)
-            }
+          case Right(Message.Notification(Peer.CancelRequest, params)) =>
+            cancelIdOf(params).flatMap(id => Option(inFlight.get(id))).foreach(cancelInFlight)
+          case Right(call: Message.Notification) =>
+            Concurrency.spawn(s"$name-${call.method}")(dispatcher.dispatch(call, Some(this)))
+          case Right(call: Message.Request) =>
+            Concurrency.spawn(s"$name-${call.method}")(handleRequest(call))
         }
     }
+
+  private def handleRequest(call: Message.Request): Unit = {
+    val entry = (Thread.currentThread().nn, Cancellation())
+    inFlight.put(call.id, entry)
+    val response =
+      try dispatcher.dispatch(call, Some(this), entry._2)
+      finally inFlight.remove(call.id, entry)
+    response.foreach(sendSafely)
+  }
+
+  /** Interrupting is safe: handlers never write to the connection themselves, the writer thread does. */
+  private def cancelInFlight(entry: (Thread, Cancellation)): Unit = {
+    entry._2.cancel()
+    entry._1.interrupt()
+  }
+
+  private def cancelIdOf(params: Option[Json]): Option[RpcId] = params match {
+    case Some(Json.Obj(fields)) => fields.get("id").flatMap(RpcId.fromJsonAst)
+    case _                      => None
+  }
+
+  private def cancel(id: RpcId): Unit =
+    pending.remove(id)
+    if !closed then
+      send(Message.Notification(Peer.CancelRequest, Some(Json.Obj(VectorMap("id" -> id.toJsonAst)))))
 
   /* ---- outgoing ---- */
 
   private def send(message: Message): Unit = write(Message.write(Message.toJsonAst(message)))
 
-  private def write(text: String): Unit = {
-    writeLock.lock()
+  /** Queues a message for the writer thread. Callers never touch the connection, so an interrupted caller can't break
+    * it (an interrupt during a write closes a socket channel).
+    */
+  private def write(text: String): Unit = outbox.offer(Some(text))
+
+  private def sendSafely(message: Message): Unit = if !closed then send(message)
+
+  private def writeSafely(text: String): Unit = if !closed then write(text)
+
+  private def writeLoop(): Unit =
     try {
-      framing.write(out, text)
-      out.flush()
+      var next = outbox.take()
+      while next.isDefined do {
+        framing.write(out, next.get)
+        if outbox.isEmpty then out.flush() // one flush for a burst of messages
+        next = outbox.take()
+      }
+      out.flush() // the last messages, before the stop signal
     } catch {
-      case e: IOException =>
-        shutdown()
-        throw RpcException(RpcError.internalError(s"connection closed: $e"), e)
-    } finally writeLock.unlock()
-  }
+      case NonFatal(e) if !closed => scribe.warn(s"$name: cannot send: $e")
+      case NonFatal(_)            => ()
+    } finally {
+      writerDone.countDown()
+      shutdown(graceful = false)
+    }
 
-  /** For responses: there's nobody to throw to, so failures are logged. */
-  private def sendSafely(message: Message): Unit = writeSafely(Message.write(Message.toJsonAst(message)))
-
-  private def writeSafely(text: String): Unit =
-    try write(text)
-    catch { case NonFatal(e) => if !closed then scribe.warn(s"$name: cannot send: $e") }
-
-  private def shutdown(): Unit = {
+  private def shutdown(graceful: Boolean): Unit = {
     val first = synchronized { val was = closed; closed = true; !was }
     if first then {
+      pending.values.asScala.foreach(_.trySuccess(Left(connectionClosed.error)))
+      inFlight.values.asScala.foreach(cancelInFlight) // nobody waits for their responses anymore
+      outbox.offer(None)
+      if graceful then writerDone.await(Peer.DrainTimeoutMillis, TimeUnit.MILLISECONDS)
       try connection.close()
       catch { case NonFatal(_) => () }
-      pending.values.asScala.foreach(_.trySuccess(Left(connectionClosed.error)))
       closedPromise.trySuccess(())
     }
   }
 
   private def connectionClosed = RpcException(RpcError.internalError("connection closed"))
 
+  Concurrency.spawn(s"$name-writer")(writeLoop())
   Concurrency.spawn(s"$name-reader")(readLoop())
+}
+
+object Peer {
+
+  /** The LSP notification that cancels a request: `{"id": <the request's id>}`. */
+  val CancelRequest = "$/cancelRequest"
+
+  private val DrainTimeoutMillis = 2000L
 }

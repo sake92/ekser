@@ -137,11 +137,12 @@ trait RpcClient:                        // what generated XClient code calls
   def notify(method: String, params: Option[Json]): Unit
 
 final class Peer(conn: Connection, handler: RpcHandler = RpcHandler.methodNotFound,
-                 framing: Framing = Framing.NewlineDelimited, name: String = "ekser-peer") extends RpcClient, AutoCloseable
+                 framing: Framing = Framing.NewlineDelimited, name: String = "ekser-peer",
+                 requestTimeout: Option[FiniteDuration] = None) extends RpcClient, AutoCloseable
 ```
 
-`Peer` is the POC's `Peer.scala`, generalized: one reader thread, `id` correlation for outgoing requests, a virtual
-thread per incoming request, serialized writes, and pending calls failed when the connection closes.
+`Peer` is the POC's `Peer.scala`, generalized: one reader thread, one writer thread, `id` correlation for outgoing
+requests, a virtual thread per incoming request, and pending calls failed when the connection closes.
 
 JDK transports (`src-jvm`):
 
@@ -163,10 +164,15 @@ UnixSocket.serve(path) { conn => Peer(conn, RpcHandler.exceptions(handler)) }
 ### Cancellation (kept simple)
 
 - **Incoming:** `Peer` keeps the in-flight requests by id. On `$/cancelRequest {"id": ...}` it marks that request's
-  `Cancellation` and interrupts its virtual thread. The response is -32800, unless the handler already finished.
-  Handlers that loop can call `ctx.cancellation.throwIfCancelled()`. Blocking I/O reacts to the interrupt.
-- **Outgoing:** `Peer.request` with a `timeout` sends `$/cancelRequest` when the time runs out, stops waiting and throws
-  `RpcException(-32800)`. A response that arrives later is ignored.
+  `Cancellation` and interrupts its thread. The response is -32800, unless the handler already finished.
+  Handlers that loop can call `ctx.cancellation.throwIfCancelled()`. Blocking calls react to the interrupt.
+- **Outgoing:** `Peer.request(method, params, timeout)`, or `requestTimeout` for every request, sends
+  `$/cancelRequest` when the time runs out and throws `RpcException(-32800)`. Interrupting the calling thread also
+  cancels the request. A response that arrives later is ignored.
+- **Writes never come from callers or handlers.** A single writer thread drains a queue. An interrupt during a write
+  closes a socket channel, so interrupting handlers or callers must never touch the connection. `close()` sends what's
+  queued first, waiting at most 2 seconds.
+- **Closing a peer** cancels its in-flight handlers.
 - **HTTP:** no cancellation. Each request has its own HTTP exchange, so the client relies on its HTTP timeout.
 
 ### HTTP
@@ -196,7 +202,7 @@ UnixSocket.serve(path) { conn => Peer(conn, RpcHandler.exceptions(handler)) }
 2. ✅ **Peer and transports:** `Framing` (newline-delimited and Content-Length), `Peer`, `Stdio`, `UnixSocket`, `Tcp`.
    End-to-end tests over in-memory pipes and a Unix socket: concurrent calls on one connection, server push, closed
    connections.
-3. **Cancellation:** `$/cancelRequest` incoming and outgoing, plus client timeouts.
+3. ✅ **Cancellation:** `$/cancelRequest` incoming and outgoing, plus client timeouts.
 4. **HTTP:** `ekser-sharaf` routes and `SttpRpcClient` in `ekser-sttp`. End-to-end test against a real Sharaf server, including a
    batch.
 5. **deder:** move deder's tooling protocol onto ekser.
