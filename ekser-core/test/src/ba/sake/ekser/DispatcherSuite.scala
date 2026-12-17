@@ -5,16 +5,19 @@ import ba.sake.tupson.*
 /** The examples from the JSON-RPC 2.0 spec, section 7. */
 class DispatcherSuite extends munit.FunSuite {
 
+  case class SubtractParams(minuend: Int, subtrahend: Int) derives JsonRW
+  case class SumParams(a: Option[Int], b: Option[Int], c: Option[Int]) derives JsonRW
+
   private val notified = java.util.concurrent.ConcurrentLinkedQueue[String]()
 
   private val handler: RpcHandler = ctx =>
     ctx.method match {
       case "subtract" =>
-        val p = RpcParams.reader(ctx.params, ParamStructure.Either, "minuend", "subtrahend")
-        RpcResult(p.required[Int]("minuend") - p.required[Int]("subtrahend"))
+        val p = ctx.paramsAs[SubtractParams]
+        RpcResult(p.minuend - p.subtrahend)
       case "sum" =>
-        val p = RpcParams.reader(ctx.params, ParamStructure.ByPosition, "a", "b", "c")
-        RpcResult(Seq("a", "b", "c").flatMap(p.optional[Int]).sum)
+        val p = ctx.paramsAs[SumParams]
+        RpcResult(Seq(p.a, p.b, p.c).flatten.sum)
       case "get_data" => Json.Arr(Vector(Json.Str("hello"), Json.Num("5")))
       case "update" | "notify_hello" | "notify_sum" =>
         notified.add(ctx.method); Json.Null
@@ -92,7 +95,7 @@ class DispatcherSuite extends munit.FunSuite {
       Json.Num("4"),
       -32602
     )
-    checkError("""{"jsonrpc": "2.0", "method": "sum", "params": {"a": 1}, "id": 5}""", Json.Num("5"), -32602)
+    checkError("""{"jsonrpc": "2.0", "method": "sum", "params": {"d": 1}, "id": 5}""", Json.Num("5"), -32602)
   }
 
   test("unexpected exceptions become -32603 without details") {

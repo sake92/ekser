@@ -37,13 +37,15 @@ A handler gets one call and returns its result. Throw `RpcException` to respond 
 
 ```scala
 import java.nio.file.Path
+import ba.sake.tupson.JsonRW
 import ba.sake.ekser.*
 
 val handler: RpcHandler = ctx =>
   ctx.method match {
     case "add" =>
-      val p = RpcParams.reader(ctx.params, ParamStructure.Either, "a", "b")
-      RpcResult(p.required[Int]("a") + p.required[Int]("b"))
+      case class Params(a: Int, b: Int) derives JsonRW
+      val p = ctx.paramsAs[Params]
+      RpcResult(p.a + p.b)
     case other => throw RpcException(RpcError.methodNotFound(other))
   }
 
@@ -53,8 +55,10 @@ val handler: RpcHandler = ctx =>
 }
 ```
 
-`RpcParams.reader` takes the param names in order, so params sent by name (`{"a": 2, "b": 3}`) and by position
-(`[2, 3]`) both work. A missing or mistyped param is answered with -32602.
+`paramsAs` decodes the params into a case class, which can be local to the method's `case`. Its field names are the
+param names and its field order their positions, so params sent by name (`{"a": 2, "b": 3}`) and by position
+(`[2, 3]`) both work. `Option` fields may be left out. A missing, unknown or mistyped param is answered with -32602.
+For anything else, `ctx.params` is the raw JSON.
 
 The client is a `Peer` too:
 

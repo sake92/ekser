@@ -1,6 +1,8 @@
 package ba.sake.ekser
 
 import scala.collection.immutable.VectorMap
+import scala.compiletime.constValueTuple
+import scala.deriving.Mirror
 import scala.util.control.NonFatal
 import ba.sake.tupson.*
 
@@ -19,11 +21,6 @@ object RpcResult {
     }
 }
 
-/** How a method accepts its params. */
-enum ParamStructure {
-  case ByName, ByPosition, Either
-}
-
 object RpcParams {
 
   def encode[A: JsonRW](value: A): Option[Json] = Some(RpcResult(value))
@@ -37,39 +34,32 @@ object RpcParams {
   def byName(values: (String, Option[Json])*): Option[Json] =
     Some(Json.Obj(VectorMap.from(values.collect { case (k, Some(v)) => k -> v })))
 
-  /** Reads incoming params by the names of a method's params, in order. Throws [[RpcException]] (invalid params) when
-    * they don't fit the method.
+  /** Decodes incoming params into a case class whose fields are the method's params: field names are the param names,
+    * field order their positions, so params sent by name and by position both work. `Option` fields may be absent or
+    * `null`. Throws [[RpcException]] (invalid params) when the params don't fit.
+    *
+    * {{{
+    * case class AddParams(a: Int, b: Int) derives JsonRW
+    * val p = RpcParams.as[AddParams](ctx.params)
+    * }}}
     */
-  def reader(params: Option[Json], structure: ParamStructure, names: String*): Reader = params match {
-    case None | Some(Json.Null) => Reader(_ => None, names)
-    case Some(Json.Arr(values)) if structure != ParamStructure.ByName =>
-      if values.size > names.size then invalid(s"expected at most ${names.size} params, got ${values.size}")
-      Reader(name => values.lift(names.indexOf(name)), names) // by position: the name's index
-    case Some(Json.Obj(fields)) if structure != ParamStructure.ByPosition =>
-      val unknown = fields.keySet -- names
-      if unknown.nonEmpty then invalid(s"unknown params: ${unknown.mkString(", ")}")
-      Reader(fields.get, names)
-    case Some(other) =>
-      val expected = structure match {
-        case ParamStructure.ByName     => "by name"
-        case ParamStructure.ByPosition => "by position"
-        case ParamStructure.Either     => "as an array or an object"
-      }
-      invalid(s"params must be passed $expected, got: ${other.toJson()}")
-  }
+  inline def as[A](params: Option[Json])(using m: Mirror.ProductOf[A], rw: JsonRW[A]): A =
+    decode[A](params, constValueTuple[m.MirroredElemLabels].toList.map(_.toString))
 
-  /** Reads params by name, whether they were sent by name or by position. */
-  final class Reader private[RpcParams] (values: String => Option[Json], names: Seq[String]) {
-    def required[A: JsonRW](name: String): A =
-      optional[A](name).getOrElse(invalid(s"missing required param '$name'"))
-
-    def optional[A: JsonRW](name: String): Option[A] = {
-      require(names.contains(name), s"'$name' is not a param of this method, expected one of: ${names.mkString(", ")}")
-      values(name).filterNot(_ == Json.Null).map { json =>
-        try json.toJson().parseJson[A]
-        catch { case NonFatal(e) => invalid(s"'$name': ${e.getMessage}") }
-      }
+  private def decode[A: JsonRW](params: Option[Json], names: Seq[String]): A = {
+    val fields = params match {
+      case None | Some(Json.Null) => VectorMap.empty
+      case Some(Json.Arr(values)) =>
+        if values.size > names.size then invalid(s"expected at most ${names.size} params, got ${values.size}")
+        VectorMap.from(names.zip(values))
+      case Some(Json.Obj(fields)) =>
+        val unknown = fields.keySet -- names
+        if unknown.nonEmpty then invalid(s"unknown params: ${unknown.mkString(", ")}")
+        fields
+      case Some(other) => invalid(s"params must be an array or an object, got: ${other.toJson()}")
     }
+    try (Json.Obj(fields): Json).toJson().parseJson[A]
+    catch { case NonFatal(e) => invalid(e.getMessage) }
   }
 
   private def invalid(details: String): Nothing = throw RpcException(RpcError.invalidParams(details))

@@ -8,21 +8,25 @@ import ba.sake.tupson.*
 
 class PeerSuite extends munit.FunSuite {
 
+  case class AddParams(a: Int, b: Int) derives JsonRW
+  case class SlowParams(ms: Int) derives JsonRW
+  case class LogParams(msg: String) derives JsonRW
+
   /** add(a, b), slow(ms) to finish out of order, callback() calls the client's "whoami" back, log(msg) notifies. */
   private def serverHandler(logs: ConcurrentLinkedQueue[String]): RpcHandler = ctx =>
     ctx.method match {
       case "add" =>
-        val p = RpcParams.reader(ctx.params, ParamStructure.Either, "a", "b")
-        RpcResult(p.required[Int]("a") + p.required[Int]("b"))
+        val p = ctx.paramsAs[AddParams]
+        RpcResult(p.a + p.b)
       case "slow" =>
-        val ms = RpcParams.reader(ctx.params, ParamStructure.Either, "ms").required[Int]("ms")
+        val ms = ctx.paramsAs[SlowParams].ms
         Thread.sleep(ms)
         RpcResult(ms)
       case "callback" =>
         val name = RpcResult.decode[String](ctx.peer.get.request("whoami", None))
         RpcResult(s"hello $name")
       case "log" =>
-        logs.add(RpcParams.reader(ctx.params, ParamStructure.Either, "msg").required[String]("msg"))
+        logs.add(ctx.paramsAs[LogParams].msg)
         Json.Null
       case "fail" => throw RpcException(RpcError(-32001, "nope", Some(Json.Str("details"))))
       case other  => throw RpcException(RpcError.methodNotFound(other))

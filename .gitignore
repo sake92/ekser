@@ -6,3 +6,4 @@ out/
 .vscode/
 .basamake/
 PLAN.md
+.worktrees/

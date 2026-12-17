@@ -24,30 +24,43 @@ class RpcParamsSuite extends munit.FunSuite {
     )
   }
 
-  test("a reader reads by name or by position") {
+  case class Search(pet: Pet, limit: Option[Int]) derives JsonRW
+
+  private def as(params: String): Search = RpcParams.as[Search](Some(params.parseJson[Json]))
+
+  test("params decode into a case class, by name or by position") {
     for params <- Seq("""{"pet": {"name": "rex", "tag": null}, "limit": 3}""", """[{"name": "rex", "tag": null}, 3]""")
-    do {
-      val p = RpcParams.reader(Some(params.parseJson[Json]), ParamStructure.Either, "pet", "limit")
-      assertEquals(p.required[Pet]("pet"), Pet("rex", None))
-      assertEquals(p.optional[Int]("limit"), Some(3))
-    }
+    do
+      assertEquals(
+        RpcContext("search", Some(params.parseJson[Json])).paramsAs[Search],
+        Search(Pet("rex", None), Some(3))
+      )
   }
 
-  test("null and missing params are absent") {
-    val p = RpcParams.reader(Some("[null]".parseJson[Json]), ParamStructure.Either, "a", "b")
-    assertEquals(p.optional[Int]("a"), None)
-    assertEquals(p.optional[Int]("b"), None)
-    invalidParams(p.required[Int]("a"))
-    assertEquals(RpcParams.reader(None, ParamStructure.ByName, "a").optional[Int]("a"), None)
+  test("the params class can be local to the method's case") {
+    val handler: RpcHandler = ctx =>
+      ctx.method match {
+        case "add" =>
+          case class Params(a: Int, b: Int) derives JsonRW
+          val p = ctx.paramsAs[Params]
+          RpcResult(p.a + p.b)
+      }
+    assertEquals(handler.handle(RpcContext("add", Some("[2, 3]".parseJson[Json]))), Json.Num("5"))
   }
 
-  test("params in the wrong structure are invalid") {
-    invalidParams(RpcParams.reader(Some("[1]".parseJson[Json]), ParamStructure.ByName, "a"))
-    invalidParams(RpcParams.reader(Some("""{"a": 1}""".parseJson[Json]), ParamStructure.ByPosition, "a"))
+  test("absent and null params decode as None") {
+    for params <- Seq("""{"pet": {"name": "rex"}}""", """[{"name": "rex"}]""", """[{"name": "rex"}, null]""")
+    do assertEquals(as(params), Search(Pet("rex", None), None))
   }
 
-  test("a param of the wrong type is invalid") {
-    invalidParams(RpcParams.reader(Some("""["x"]""".parseJson[Json]), ParamStructure.Either, "a").required[Int]("a"))
+  test("missing, extra, unknown and mistyped params are invalid") {
+    invalidParams(as("""{"limit": 3}"""))
+    invalidParams(as("""[]"""))
+    invalidParams(as("""[null]"""))
+    invalidParams(RpcParams.as[Search](None))
+    invalidParams(as("""[{"name": "rex"}, 3, 4]"""))
+    invalidParams(as("""{"pet": {"name": "rex"}, "other": 1}"""))
+    invalidParams(as("""[{"name": "rex"}, "x"]"""))
   }
 
   test("results round-trip, including Unit") {

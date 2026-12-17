@@ -1,5 +1,6 @@
 package ba.sake.ekser
 
+import scala.deriving.Mirror
 import scala.util.control.NonFatal
 import ba.sake.tupson.*
 
@@ -25,6 +26,9 @@ final case class RpcContext(
     cancellation: Cancellation = Cancellation()
 ) {
   def isNotification: Boolean = id.isEmpty
+
+  /** Decodes the params into a case class whose fields are the method's params. See [[RpcParams.as]]. */
+  inline def paramsAs[A](using Mirror.ProductOf[A], JsonRW[A]): A = RpcParams.as[A](params)
 }
 
 /** What a client needs: generated clients call through it, and handlers use it to call the other side. */

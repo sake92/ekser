@@ -62,3 +62,4 @@ deder exec -t publishLocal                          # publish locally
 ## Conventions
 
 - Never commit specs or plans.
+- Work on branches in git worktrees under `.worktrees/` (gitignored), e.g. `git worktree add .worktrees/<name> -b <name>`.

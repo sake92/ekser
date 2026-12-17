@@ -8,9 +8,11 @@ import ba.sake.tupson.*
 
 class TransportSuite extends munit.FunSuite {
 
+  case class EchoParams(value: Json) derives JsonRW
+
   private val echo: RpcHandler = ctx =>
     ctx.method match {
-      case "echo" => RpcParams.reader(ctx.params, ParamStructure.Either, "value").required[Json]("value")
+      case "echo" => ctx.paramsAs[EchoParams].value
       case other  => throw RpcException(RpcError.methodNotFound(other))
     }
 

@@ -11,11 +11,13 @@ import ba.sake.ekser.sttp.SttpRpcClient
 
 class HttpSuite extends munit.FunSuite {
 
+  case class AddParams(a: Int, b: Int) derives JsonRW
+
   private val handler: RpcHandler = ctx =>
     ctx.method match {
       case "add" =>
-        val p = RpcParams.reader(ctx.params, ParamStructure.Either, "a", "b")
-        RpcResult(p.required[Int]("a") + p.required[Int]("b"))
+        val p = ctx.paramsAs[AddParams]
+        RpcResult(p.a + p.b)
       case "peer"  => RpcResult(ctx.peer.isDefined)
       case "sleep" => Thread.sleep(2000); Json.Null
       case "log"   => Json.Null

@@ -51,6 +51,9 @@ class Lsp4jService {
 /** Interop with LSP4J's JSON-RPC (Content-Length framing, `$/cancelRequest`), in both directions. */
 class Lsp4jInteropSuite extends munit.FunSuite {
 
+  case class AddParams(a: Int, b: Int) derives JsonRW
+  case class LogParams(msg: String) derives JsonRW
+
   private class Fixture {
     val ekserLogs = ConcurrentLinkedQueue[String]()
     val ekserInterrupted = CountDownLatch(1)
@@ -59,8 +62,8 @@ class Lsp4jInteropSuite extends munit.FunSuite {
     private val handler: RpcHandler = ctx =>
       ctx.method match {
         case "add" =>
-          val p = RpcParams.reader(ctx.params, ParamStructure.Either, "a", "b")
-          RpcResult(p.required[Int]("a") + p.required[Int]("b"))
+          val p = ctx.paramsAs[AddParams]
+          RpcResult(p.a + p.b)
         case "echoParams" => RpcResult(ctx.params.map(_.toJson()).getOrElse("<none>"))
         case "fail"       => throw RpcException(RpcError(-32002, "nope from ekser", Some(Json.Str("data!"))))
         case "callback"   => ctx.peer.get.request("ping", None)
@@ -68,7 +71,7 @@ class Lsp4jInteropSuite extends munit.FunSuite {
           try { Thread.sleep(10_000); Json.Null }
           catch { case e: InterruptedException => ekserInterrupted.countDown(); throw e }
         case "log" =>
-          ekserLogs.add(RpcParams.reader(ctx.params, ParamStructure.Either, "msg").required[String]("msg"))
+          ekserLogs.add(ctx.paramsAs[LogParams].msg)
           Json.Null
         case other => throw RpcException(RpcError.methodNotFound(other))
       }
