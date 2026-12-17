@@ -129,6 +129,37 @@ class PeerSuite extends munit.FunSuite {
     intercept[RpcException](client.notify("log", None))
   }
 
+  test("end of input: calls in flight are answered, then the peer closes") {
+    val logs = ConcurrentLinkedQueue[String]()
+    val (a, b) = TestConnections.pipes()
+    val server = Peer(a, serverHandler(logs))
+    try {
+      val lines = Seq(
+        """{"jsonrpc":"2.0","method":"slow","params":[300],"id":1}""",
+        """{"jsonrpc":"2.0","method":"slow","params":[100],"id":2}""",
+        """[{"jsonrpc":"2.0","method":"slow","params":[200],"id":3},{"jsonrpc":"2.0","method":"log","params":["b"]}]""",
+        """{"jsonrpc":"2.0","method":"log","params":["n"]}""",
+        """{"jsonrpc":"2.0","method":"callback","id":4}""" // can't get an answer anymore: fails at once
+      )
+      b.out.write(lines.map(_ + "\n").mkString.getBytes(UTF_8))
+      b.out.close() // half-close: stop sending, keep reading
+      val responses = String(b.in.readAllBytes(), UTF_8).linesIterator.map(_.parseJson[Json]).toSeq
+      def byId(id: Int): Json.Obj = responses
+        .flatMap {
+          case Json.Arr(items) => items
+          case json            => Seq(json)
+        }
+        .collectFirst { case obj @ Json.Obj(fields) if fields.get("id").contains(Json.Num(id.toString)) => obj }
+        .getOrElse(fail(s"no response for id $id in $responses"))
+      assertEquals(byId(1).fields("result"), Json.Num("300"): Json)
+      assertEquals(byId(2).fields("result"), Json.Num("100"): Json)
+      assertEquals(byId(3).fields("result"), Json.Num("200"): Json)
+      assertEquals(RpcError.fromJsonAst(byId(4).fields("error")).code, RpcError.InternalErrorCode)
+      assertEquals(logs.asScala.toSet, Set("b", "n"))
+      server.awaitClosed()
+    } finally { server.close(); b.close() }
+  }
+
   test("a peer answers raw batches and malformed messages") {
     val (a, b) = TestConnections.pipes()
     val server = Peer(a, serverHandler(ConcurrentLinkedQueue()))

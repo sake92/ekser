@@ -2,7 +2,7 @@ package ba.sake.ekser
 
 import java.io.{BufferedInputStream, BufferedOutputStream}
 import java.util.concurrent.{ConcurrentHashMap, CountDownLatch, LinkedBlockingQueue, TimeUnit}
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
 import scala.concurrent.{Await, Promise, TimeoutException}
 import scala.concurrent.duration.{Duration, FiniteDuration}
 import scala.collection.immutable.VectorMap
@@ -17,7 +17,10 @@ import ba.sake.tupson.*
   *   - every incoming call runs on its own virtual thread, so a slow handler doesn't block the connection; the reader
   *     and writer are daemon platform threads
   *   - handlers get this peer as `ctx.peer`, to call back the other side
-  *   - when the connection ends, pending requests fail with [[RpcException]]
+  *   - when the other side stops sending (end of input, e.g. a half-closed socket or a closed stdin), the peer
+  *     stops reading, lets the incoming calls in flight finish, sends their responses and everything else queued, then
+  *     closes. Its own pending requests fail at once with [[RpcException]]: no response can arrive anymore.
+  *   - when the connection fails, or is closed, pending requests fail and incoming calls in flight are cancelled
   *   - cancellation, LSP style: `$/cancelRequest` with `{"id": ...}` cancels an incoming call (see [[Cancellation]]);
   *     an outgoing request sends it when it times out or when the calling thread is interrupted
   *
@@ -44,7 +47,10 @@ final class Peer(
   private val inFlight = ConcurrentHashMap[RpcId, (Thread, Cancellation)]()
   private val closedPromise = Promise[Unit]()
   private val writerDone = CountDownLatch(1)
+  private val activeCalls = AtomicInteger(0) // incoming calls and batches still running
+  private val idle = Object() // notified when activeCalls drops to 0, or on shutdown
   @volatile private var closed = false
+  @volatile private var inputEnded = false // the other side stopped sending: no responses can arrive
 
   def request(method: String, params: Option[Json]): Json = request(method, params, requestTimeout)
 
@@ -57,7 +63,7 @@ final class Peer(
     val response = Promise[Either[RpcError, Json]]()
     pending.put(id, response)
     try {
-      if closed then throw connectionClosed
+      if closed || inputEnded then throw connectionClosed
       send(Message.Request(id, method, params))
       val result =
         try Await.result(response.future, timeout.getOrElse(Duration.Inf))
@@ -88,23 +94,49 @@ final class Peer(
 
   /* ---- incoming ---- */
 
-  private def readLoop(): Unit =
+  private def readLoop(): Unit = {
+    var endOfInput = false
     try {
       var message = framing.read(in)
       while message.isDefined do {
         receive(message.get)
         message = framing.read(in)
       }
+      endOfInput = true
     } catch {
       case NonFatal(e) if !closed => scribe.warn(s"$name: connection failed: $e")
       case NonFatal(_)            => () // closed by us
-    } finally shutdown(graceful = false)
+    } finally {
+      if endOfInput then drainAfterEndOfInput()
+      shutdown(graceful = endOfInput)
+    }
+  }
+
+  /** The other side may have only half-closed the connection and still be reading, like `nc` with piped input: answer
+    * the calls it already sent before closing.
+    */
+  private def drainAfterEndOfInput(): Unit = {
+    inputEnded = true
+    pending.values.asScala.foreach(_.trySuccess(Left(connectionClosed.error)))
+    idle.synchronized {
+      while activeCalls.get() > 0 && !closed do idle.wait()
+    }
+  }
+
+  /** Runs an incoming call on its own virtual thread, counted until it ends. Only the reader thread calls this. */
+  private def spawnCall(threadName: String)(body: => Unit): Unit = {
+    activeCalls.incrementAndGet()
+    Concurrency.spawn(threadName) {
+      try body
+      finally if activeCalls.decrementAndGet() == 0 then idle.synchronized(idle.notifyAll())
+    }
+  }
 
   private def receive(text: String): Unit =
     Message.parse(text) match {
       case Left(error) => sendSafely(Message.Response(RpcId.Null, Left(error)))
       case Right(batch: Json.Arr) =>
-        Concurrency.spawn(s"$name-batch") {
+        spawnCall(s"$name-batch") {
           dispatcher.dispatchJson(batch, Some(this)).foreach(json => writeSafely(Message.write(json)))
         }
       case Right(json) =>
@@ -118,9 +150,9 @@ final class Peer(
           case Right(Message.Notification(Peer.CancelRequest, params)) =>
             cancelIdOf(params).flatMap(id => Option(inFlight.get(id))).foreach(cancelInFlight)
           case Right(call: Message.Notification) =>
-            Concurrency.spawn(s"$name-${call.method}")(dispatcher.dispatch(call, Some(this)))
+            spawnCall(s"$name-${call.method}")(dispatcher.dispatch(call, Some(this)))
           case Right(call: Message.Request) =>
-            Concurrency.spawn(s"$name-${call.method}")(handleRequest(call))
+            spawnCall(s"$name-${call.method}")(handleRequest(call))
         }
     }
 
@@ -184,6 +216,7 @@ final class Peer(
     if first then {
       pending.values.asScala.foreach(_.trySuccess(Left(connectionClosed.error)))
       inFlight.values.asScala.foreach(cancelInFlight) // nobody waits for their responses anymore
+      idle.synchronized(idle.notifyAll()) // stops waiting for in-flight calls after end of input
       outbox.offer(None)
       if graceful then writerDone.await(Peer.DrainTimeoutMillis, TimeUnit.MILLISECONDS)
       try connection.close()
