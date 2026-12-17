@@ -237,7 +237,7 @@ sequenceDiagram
 ```
 
 If the handler throws `RpcException`, its error becomes the response. Any other exception is logged and becomes
--32603 with no details. Bad params (`RpcParams.reader`) throw -32602. An unknown method should throw -32601.
+-32603 with no details. Bad params (`ctx.paramsAs`) throw -32602. An unknown method should throw -32601.
 
 ### Server push
 
