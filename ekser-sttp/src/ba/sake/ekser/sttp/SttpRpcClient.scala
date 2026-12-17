@@ -34,7 +34,7 @@ final class SttpRpcClient(
       try Message.fromJsonAst(body.parseJson[Json]).toOption
       catch { case NonFatal(_) => None }
     response match {
-      case Some(Message.Response(`id`, result)) => result.fold(e => throw RpcException(e), identity)
+      case Some(Message.Response(`id`, result))            => result.fold(e => throw RpcException(e), identity)
       case Some(Message.Response(RpcId.Null, Left(error))) => throw RpcException(error) // e.g. a parse error
       case _ => throw RpcException(RpcError.internalError(s"unexpected HTTP response $status: ${body.take(200)}"))
     }

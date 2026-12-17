@@ -166,18 +166,23 @@ accepted and deletes the socket file.
 One `Peer` uses three kinds of threads. Only the reader reads from the connection, and only the writer writes to it.
 Everything else puts messages on the `outbox` queue.
 
+The reader and writer are platform threads, because they block on the connection for its whole life. A virtual thread
+blocked in a read that pins it (a stream that blocks inside `synchronized`, for example) would hold one of the few
+carrier threads for as long as the connection is open, and a handful of connections would starve every handler. Calls
+run on virtual threads, since there can be many of them and they're short-lived.
+
 ```mermaid
 flowchart LR
     socket[("socket")]
 
     subgraph peer["Peer"]
-        reader["reader thread<br/>framing.read"]
+        reader["reader thread<br/>(platform, daemon)<br/>framing.read"]
         route{"what is it?"}
         pending[("pending<br/>id → Promise")]
         inflight[("inFlight<br/>id → (thread, Cancellation)")]
         callThread["call thread<br/>(virtual, one per call)<br/>Dispatcher → handler"]
         outbox[["outbox queue"]]
-        writer["writer thread<br/>framing.write + flush"]
+        writer["writer thread<br/>(platform, daemon)<br/>framing.write + flush"]
     end
 
     caller["your thread<br/>peer.request"]

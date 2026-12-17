@@ -7,6 +7,13 @@ private[ekser] object Concurrency {
   def spawn(name: String)(body: => Unit): Thread =
     Thread.ofVirtual().nn.name(name).nn.start(() => body).nn
 
+  /** Starts `body` on a new daemon platform thread, for long-lived blocking work such as a connection's reader. A
+    * virtual thread blocked in a read that pins it (e.g. a stream that blocks inside `synchronized`) would hold a
+    * carrier thread for the whole connection, and a few such connections starve every other virtual thread.
+    */
+  def spawnDaemon(name: String)(body: => Unit): Thread =
+    Thread.ofPlatform().nn.name(name).nn.daemon(true).nn.start(() => body).nn
+
   /** Starts `body` on a new platform thread that keeps the process alive, like a server's accept loop. */
   def spawnNonDaemon(name: String)(body: => Unit): Thread =
     Thread.ofPlatform().nn.name(name).nn.daemon(false).nn.start(() => body).nn

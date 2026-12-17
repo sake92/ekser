@@ -14,7 +14,8 @@ import ba.sake.tupson.*
   * notifications, and each handles the other's with its `handler`.
   *
   *   - many calls in flight at once, correlated by `id`
-  *   - every incoming call runs on its own (virtual) thread, so a slow handler doesn't block the connection
+  *   - every incoming call runs on its own virtual thread, so a slow handler doesn't block the connection; the reader
+  *     and writer are daemon platform threads
   *   - handlers get this peer as `ctx.peer`, to call back the other side
   *   - when the connection ends, pending requests fail with [[RpcException]]
   *   - cancellation, LSP style: `$/cancelRequest` with `{"id": ...}` cancels an incoming call (see [[Cancellation]]);
@@ -193,8 +194,9 @@ final class Peer(
 
   private def connectionClosed = RpcException(RpcError.internalError("connection closed"))
 
-  Concurrency.spawn(s"$name-writer")(writeLoop())
-  Concurrency.spawn(s"$name-reader")(readLoop())
+  // platform threads: they block on the connection for its whole life, which must not pin virtual-thread carriers
+  Concurrency.spawnDaemon(s"$name-writer")(writeLoop())
+  Concurrency.spawnDaemon(s"$name-reader")(readLoop())
 }
 
 object Peer {

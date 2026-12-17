@@ -45,6 +45,10 @@ deder exec -t publishLocal                          # publish locally
   Transports only move bytes.
 - `Peer` writes only from its single writer thread. Callers and handlers queue messages and never write to the
   connection: an interrupt during a write closes a socket channel, and cancellation interrupts handlers.
+- Threads that block for a connection's or a server's whole life (accept loop, `Peer` reader and writer) are platform
+  threads. Only per-call work runs on virtual threads: a long blocking read can pin a virtual thread to one of the few
+  carrier threads. Tests run with `-Djdk.virtualThreadScheduler.parallelism=2`, like a small CI runner, so starvation
+  shows up locally.
 - Exceptions other than `RpcException` become -32603 without details; never send exception messages to clients.
 - Logging is Scribe, not SLF4J or `println`. `Stdio` servers must not print to stdout.
 

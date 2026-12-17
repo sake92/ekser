@@ -51,6 +51,8 @@ local const baseTemplate: ScalaModule = new {
 // Every test module writes JUnit XML reports and uses munit.
 local const testSettings = new Mixin {
   junitXmlReport { enabled = true }
+  // Few virtual-thread carriers, like a small CI runner, so carrier starvation shows up locally too.
+  jvmOptions { "-Djdk.virtualThreadScheduler.parallelism=2" }
   deps { "org.scalameta::munit::\(versions.munit)" }
 }
 
