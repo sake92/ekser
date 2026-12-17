@@ -9,7 +9,7 @@ A simple JSON-RPC 2.0 framework for Scala 3, in the spirit of [Sharaf](https://g
 - Newline-delimited or LSP/BSP-style `Content-Length` framing
 - JSON with [Tupson](https://github.com/sake92/tupson)
 
-Not released yet.
+Not released yet. To see how the pieces connect, read [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Modules
 
@@ -19,7 +19,7 @@ Not released yet.
 | `ekser-sharaf` | HTTP server: `EkserRoutes`, a Sharaf route for `POST /rpc` |
 | `ekser-sttp` | HTTP client: `SttpRpcClient` |
 
-## Hello world: a Unix socket server
+## Hello world: Unix socket server and client
 
 A handler gets one call and returns its result. Throw `RpcException` to respond with an error.
 
@@ -93,14 +93,27 @@ val peer = Peer(conn, clientHandler)
 peer.request("build", None)
 ```
 
-## Other transports
+## Transports
+
+Every transport has a server side and a client side:
+
+| Transport | Server side | Client side |
+|---|---|---|
+| Unix socket | `UnixSocket.serve(path)` | `UnixSocket.connect(path)` |
+| TCP | `Tcp.serve(host, port)` | `Tcp.connect(host, port)` |
+| stdio | `Stdio.connection()`: this process is the server | `Stdio.launch(command)`: starts the server as a child process |
+| HTTP | `EkserRoutes(handler)` (ekser-sharaf) | `SttpRpcClient(uri, backend)` (ekser-sttp) |
+
+On Unix sockets, TCP and stdio, "server" and "client" only mean who listens and who connects. Once connected, both
+ends are a `Peer`, and either one can send requests and notifications. That's what makes server push work. Only HTTP
+is one-way: the client calls, and the server answers.
 
 ```scala
 // TCP
 val server = Tcp.serve("127.0.0.1", 9000)(conn => Peer(conn, handler))
 val peer = Peer(Tcp.connect("127.0.0.1", 9000))
 
-// this process as a stdio server, LSP style; System.out is redirected to stderr so logs can't corrupt the protocol
+// stdio; System.out is redirected to stderr so logs can't corrupt the protocol
 Peer(Stdio.connection(), handler, Framing.ContentLength).awaitClosed()
 
 // a child process as the server
