@@ -18,16 +18,15 @@ object EkserRoutes {
 
   def apply(handler: RpcHandler, path: Path = Path("rpc")): Routes = {
     val dispatcher = Dispatcher(handler)
-    Routes {
-      case (POST, `path`) =>
-        val responseJson = Message.parse(Request.current.bodyString) match {
-          case Left(error) => Some(Message.toJsonAst(Message.Response(RpcId.Null, Left(error))))
-          case Right(json) => dispatcher.dispatchJson(json)
-        }
-        responseJson match {
-          case Some(json) => Response.withBody(json)
-          case None       => Response.withStatus(StatusCode.NoContent)
-        }
+    Routes { case (POST, `path`) =>
+      val responseJson = Message.parse(Request.current.bodyString) match {
+        case Left(error) => Some(Message.toJsonAst(Message.Response(RpcId.Null, Left(error))))
+        case Right(json) => dispatcher.dispatchJson(json)
+      }
+      responseJson match {
+        case Some(json) => Response.withBody(json)
+        case None       => Response.withStatus(StatusCode.NoContent)
+      }
     }
   }
 }

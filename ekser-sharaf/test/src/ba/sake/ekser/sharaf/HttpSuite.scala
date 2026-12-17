@@ -23,8 +23,8 @@ class HttpSuite extends munit.FunSuite {
     }
 
   private val otherRoutes = Routes {
-    case (GET, SharafPath("health"))     => SharafResponse.withBody("ok")
-    case (POST, SharafPath("broken"))    => SharafResponse.withStatus(StatusCode.InternalServerError).withBody("oops")
+    case (GET, SharafPath("health"))       => SharafResponse.withBody("ok")
+    case (POST, SharafPath("broken"))      => SharafResponse.withStatus(StatusCode.InternalServerError).withBody("oops")
     case (POST, SharafPath("not-jsonrpc")) => SharafResponse.withBody("""{"hello": "world"}""")
   }
 
@@ -43,12 +43,19 @@ class HttpSuite extends munit.FunSuite {
     SttpRpcClient(uri"http://127.0.0.1:$port/$path", backend, timeout = timeout)
 
   private def post(port: Int, backend: SyncBackend, body: String) =
-    basicRequest.post(uri"http://127.0.0.1:$port/rpc").body(body).contentType("application/json")
-      .response(asStringAlways).send(backend)
+    basicRequest
+      .post(uri"http://127.0.0.1:$port/rpc")
+      .body(body)
+      .contentType("application/json")
+      .response(asStringAlways)
+      .send(backend)
 
   server.test("request, error and notification through the sttp client") { (port, backend) =>
     val c = client(port, backend)
-    assertEquals(RpcResult.decode[Int](c.request("add", RpcParams.byName("a" -> RpcParams.encode(2), "b" -> RpcParams.encode(3)))), 5)
+    assertEquals(
+      RpcResult.decode[Int](c.request("add", RpcParams.byName("a" -> RpcParams.encode(2), "b" -> RpcParams.encode(3)))),
+      5
+    )
     assertEquals(intercept[RpcException](c.request("nope", None)).error.code, RpcError.MethodNotFoundCode)
     assertEquals(intercept[RpcException](c.request("add", None)).error.code, RpcError.InvalidParamsCode)
     c.notify("log", None)
@@ -56,14 +63,20 @@ class HttpSuite extends munit.FunSuite {
   }
 
   server.test("raw HTTP: batches, notifications and parse errors") { (port, backend) =>
-    val batch = post(port, backend,
-      """[{"jsonrpc":"2.0","method":"add","params":[1,2],"id":1},{"jsonrpc":"2.0","method":"log"},{"jsonrpc":"2.0","method":"add","params":[3,4],"id":2}]""")
+    val batch = post(
+      port,
+      backend,
+      """[{"jsonrpc":"2.0","method":"add","params":[1,2],"id":1},{"jsonrpc":"2.0","method":"log"},{"jsonrpc":"2.0","method":"add","params":[3,4],"id":2}]"""
+    )
     assertEquals(batch.code, StatusCode.Ok)
     assert(batch.header("Content-Type").exists(_.startsWith("application/json")), batch.headers.toString)
-    assertEquals(batch.body.parseJson[Json],
-      """[{"jsonrpc":"2.0","result":3,"id":1},{"jsonrpc":"2.0","result":7,"id":2}]""".parseJson[Json])
+    assertEquals(
+      batch.body.parseJson[Json],
+      """[{"jsonrpc":"2.0","result":3,"id":1},{"jsonrpc":"2.0","result":7,"id":2}]""".parseJson[Json]
+    )
 
-    val onlyNotifications = post(port, backend, """[{"jsonrpc":"2.0","method":"log"},{"jsonrpc":"2.0","method":"log"}]""")
+    val onlyNotifications =
+      post(port, backend, """[{"jsonrpc":"2.0","method":"log"},{"jsonrpc":"2.0","method":"log"}]""")
     assertEquals(onlyNotifications.code, StatusCode.NoContent)
 
     val parseError = post(port, backend, "{nope")
