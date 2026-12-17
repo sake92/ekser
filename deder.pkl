@@ -2,8 +2,10 @@ amends "https://sake92.github.io/deder/config/v0.24.0/DederProject.pkl"
 
 local const versions = new {
   scala = "3.9.0"
-  tupson = "0.36.0"
+  tupson = "0.34.0" // what sharaf 0.25.0 is built with; 0.36.0 changed writeJson binary-incompatibly
   scribe = "3.19.1"
+  sharaf = "0.25.0"
+  sttp = "4.0.27"
   munit = "1.3.6"
 }
 
@@ -75,7 +77,45 @@ local const ekserCoreModules =
     testTemplate = ekserCoreTemplate.asTest() |> testSettings
   }.get
 
+local const ekserSttpModules =
+  new CreateCrossModules {
+    root = "ekser-sttp"
+    template = (baseTemplate) {
+      pomSettings {
+        artifactId = "ekser-sttp"
+        name = "Ekser sttp"
+        description = "JSON-RPC 2.0 over HTTP: a client on sttp"
+      }
+      moduleDeps { ekserCoreModules.jvm }
+      deps { "com.softwaremill.sttp.client4::core::\(versions.sttp)" }
+      publish = true
+    }
+  }.get
+
+local const ekserSharafModules =
+  new CreateCrossModules {
+    root = "ekser-sharaf"
+    template = (baseTemplate) {
+      pomSettings {
+        artifactId = "ekser-sharaf"
+        name = "Ekser Sharaf"
+        description = "JSON-RPC 2.0 over HTTP: a Sharaf route"
+      }
+      moduleDeps { ekserCoreModules.jvm }
+      deps { "ba.sake::sharaf-core::\(versions.sharaf)" }
+      publish = true
+    }
+    // end-to-end tests: a real Sharaf server and the sttp client
+    testTemplate = (template.asTest() |> testSettings) {
+      moduleDeps { ekserSttpModules.jvm }
+      deps { "ba.sake::sharaf-potateh::\(versions.sharaf)" }
+    }
+  }.get
+
 modules {
   ekserCoreModules.jvm
   ekserCoreModules.jvm_test
+  ekserSttpModules.jvm
+  ekserSharafModules.jvm
+  ekserSharafModules.jvm_test
 }

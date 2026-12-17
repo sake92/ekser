@@ -177,19 +177,22 @@ UnixSocket.serve(path) { conn => Peer(conn, RpcHandler.exceptions(handler)) }
 
 ### HTTP
 
-- **Server (`ekser-sharaf`):** `EkserRoutes(handler, path = Path("rpc"))` returns Sharaf `Routes` for
-  `POST /rpc`. It reads the body, runs `Dispatcher` and returns `application/json`. When there's nothing to send back
-  (notifications only), it returns `204 No Content`. It runs on any Sharaf backend (undertow, potateh, snunit later).
-  `ctx.peer` is `None`, since HTTP has no server push.
-- **Client (`ekser-sttp`):** `SttpRpcClient(uri, backend = DefaultSyncBackend(), headers = ...)` implements
-  `RpcClient` with sttp's synchronous API. sttp runs on Scala Native too, so the HTTP client is ready for Native.
+- **Server (`ekser-sharaf`):** `EkserRoutes(handler, path = Path("rpc"))` returns Sharaf `Routes` for `POST /rpc`.
+  It reads the body, runs `Dispatcher` and returns `200` with `application/json`, errors included. When there's
+  nothing to send back (notifications only), it returns `204 No Content`. It merges with other routes and runs on any
+  Sharaf backend. `ctx.peer` is `None`, since HTTP has no server push.
+- **Client (`ekser-sttp`):** `SttpRpcClient(uri, backend, headers = Map.empty, timeout = None)` implements `RpcClient`
+  with sttp's synchronous API. The caller owns and closes the `SyncBackend`. Transport failures (no connection, an
+  HTTP error that isn't a JSON-RPC response, a timeout) throw `RpcException(-32603)` with the cause attached. sttp runs
+  on Scala Native too.
 
 ## Build (deder)
 
 `deder.pkl` follows querson and validson: `baseTemplate` with Scala 3.9.0, `-deprecation`, `-Wunused:all`, `-explain`,
 `-Yexplicit-nulls`, pom settings for `ba.sake`, plus munit test modules with JUnit XML reports.
 
-- `ekser-core`: depends on tupson. Sources in `src` (shared) and `src-jvm` (JDK). For now this is a plain JVM module.
+- `ekser-core`: depends on tupson 0.34.0, the version published Sharaf 0.25.0 is built with (tupson 0.36.0 changed
+  `writeJson` binary-incompatibly). Bump both together. Sources in `src` (shared) and `src-jvm` (JDK). For now this is a plain JVM module.
   Moving it to `CreateCrossModules` adds Native later without moving files.
 - `ekser-sharaf`: depends on `ekser-core` and `sharaf-core`. Tests use `sharaf-undertow` or `sharaf-potateh`.
 - `ekser-sttp`: depends on `ekser-core` and sttp client4.
@@ -203,7 +206,7 @@ UnixSocket.serve(path) { conn => Peer(conn, RpcHandler.exceptions(handler)) }
    End-to-end tests over in-memory pipes and a Unix socket: concurrent calls on one connection, server push, closed
    connections.
 3. ✅ **Cancellation:** `$/cancelRequest` incoming and outgoing, plus client timeouts.
-4. **HTTP:** `ekser-sharaf` routes and `SttpRpcClient` in `ekser-sttp`. End-to-end test against a real Sharaf server, including a
+4. ✅ **HTTP:** `ekser-sharaf` routes and `SttpRpcClient` in `ekser-sttp`. End-to-end test against a real Sharaf server, including a
    batch.
 5. **deder:** move deder's tooling protocol onto ekser.
 6. **openapi4s:** point the OpenRPC generator at ekser. Generated code no longer includes `JsonRpc.scala`: `XClient`
