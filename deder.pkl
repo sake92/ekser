@@ -1,0 +1,81 @@
+amends "https://sake92.github.io/deder/config/v0.24.0/DederProject.pkl"
+
+local const versions = new {
+  scala = "3.9.0"
+  tupson = "0.36.0"
+  scribe = "3.19.1"
+  munit = "1.3.6"
+}
+
+local const publishRepo = if (read?("env:DEDER_VERSION_SNAPSHOT") == "true")
+  new SonatypeSnapshotRepo { id = "sonatype" }
+else
+  new SonatypeCentralRepo { id = "sonatype" }
+
+local const baseTemplate: ScalaModule = new {
+  scalaVersion = versions.scala
+  publishTo = publishRepo
+  scalacOptions = new Listing<String> {
+    "-deprecation"
+    "-Wunused:all"
+    "-explain"
+    "-Yexplicit-nulls"
+  }
+  pomSettings = new {
+    artifactId = "dummy"
+    name = "dummy"
+    groupId = "ba.sake"
+    url = "https://github.com/sake92/ekser"
+    licenses {
+      new PomLicense {
+        name = "Apache License 2.0"
+        url = "https://opensource.org/license/apache-2-0"
+      }
+    }
+    developers {
+      new PomDeveloper {
+        id = "sake92"
+        name = "Sakib Hadžiavdić"
+        email = "sakib@sake.ba"
+      }
+    }
+    scm {
+      url = "https://github.com/sake92/ekser"
+      connection = "scm:git@github.com:sake92/ekser.git"
+    }
+  }
+}
+
+// Every test module writes JUnit XML reports and uses munit.
+local const testSettings = new Mixin {
+  junitXmlReport { enabled = true }
+  deps { "org.scalameta::munit::\(versions.munit)" }
+}
+
+local const ekserCoreTemplate = (baseTemplate) {
+  pomSettings {
+    artifactId = "ekser-core"
+    name = "Ekser Core"
+    description = "JSON-RPC 2.0 protocol, dispatch and transports"
+  }
+  deps {
+    "ba.sake::tupson::\(versions.tupson)"
+    "com.outr::scribe::\(versions.scribe)"
+  }
+}
+
+// Cross modules so shared code lives in src and JDK code in src-jvm. Only the JVM modules are registered for now;
+// Scala Native comes later.
+local const ekserCoreModules =
+  new CreateCrossModules {
+    root = "ekser-core"
+    template = (ekserCoreTemplate) {
+      publish = true
+    }
+    testTemplate = ekserCoreTemplate.asTest() |> testSettings
+  }.get
+
+modules {
+  ekserCoreModules.jvm
+  ekserCoreModules.jvm_test
+}
