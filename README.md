@@ -33,21 +33,21 @@ Snapshots are in the Sonatype snapshot repository (`https://central.sonatype.com
 
 ## Hello world: Unix socket server and client
 
-A handler gets one call and returns its result. Throw `RpcException` to respond with an error.
+Routes match a method name to its result, like Sharaf's routes match a method and a path. Throw `RpcException` to
+respond with an error. `RpcHandler(routes)` answers -32601 for a method no route matches.
 
 ```scala
 import java.nio.file.Path
 import ba.sake.tupson.JsonRW
 import ba.sake.ekser.*
 
-val handler: RpcHandler = ctx =>
-  ctx.method match {
-    case "add" =>
-      case class Params(a: Int, b: Int) derives JsonRW
-      val p = ctx.paramsAs[Params]
-      RpcResult(p.a + p.b)
-    case other => throw RpcException(RpcError.methodNotFound(other))
-  }
+val routes = RpcRoutes {
+  case "add" =>
+    case class Params(a: Int, b: Int) derives JsonRW
+    val p = RpcContext.current.paramsAs[Params]
+    RpcResult(p.a + p.b)
+}
+val handler = RpcHandler(routes)
 
 @main def server(): Unit = {
   val server = UnixSocket.serve(Path.of("/tmp/calc.sock")) { conn => Peer(conn, handler) }
@@ -58,7 +58,10 @@ val handler: RpcHandler = ctx =>
 `paramsAs` decodes the params into a case class, which can be local to the method's `case`. Its field names are the
 param names and its field order their positions, so params sent by name (`{"a": 2, "b": 3}`) and by position
 (`[2, 3]`) both work. `Option` fields may be left out. A missing, unknown or mistyped param is answered with -32602.
-For anything else, `ctx.params` is the raw JSON.
+For anything else, `RpcContext.current.params` is the raw JSON.
+
+`RpcContext.current` is the call being handled, like Sharaf's `Request.current`: its method, params, id, the other
+side (`peer`) and its `cancellation`.
 
 The client is a `Peer` too:
 
@@ -79,33 +82,30 @@ An error response throws `RpcException`, with the error's code, message and data
 
 ## Server push
 
-Both ends of a connection are equal. A handler gets the other side as `ctx.peer`, to notify it or call it back:
+Both ends of a connection are equal. A call gets the other side as `RpcContext.current.peer`, to notify it or call it back:
 
 ```scala
-val handler: RpcHandler = ctx =>
-  ctx.method match {
-    case "build" =>
-      val peer = ctx.peer.get // the client, on duplex transports
-      for step <- 1 to 3 do {
-        ctx.cancellation.throwIfCancelled()
-        peer.notify("progress", RpcParams.byName("step" -> RpcParams.encode(step)))
-      }
-      RpcResult("done")
-    case other => throw RpcException(RpcError.methodNotFound(other))
-  }
+val routes = RpcRoutes {
+  case "build" =>
+    val ctx = RpcContext.current
+    val peer = ctx.peer.get // the client, on duplex transports
+    for step <- 1 to 3 do {
+      ctx.cancellation.throwIfCancelled()
+      peer.notify("progress", RpcParams.byName("step" -> RpcParams.encode(step)))
+    }
+    RpcResult("done")
+}
 ```
 
-The client handles the notifications with its own handler:
+The client handles the notifications with its own routes:
 
 ```scala
-val clientHandler: RpcHandler = ctx =>
-  ctx.method match {
-    case "progress" =>
-      println(s"progress: ${ctx.params}")
-      Json.Null
-    case other => throw RpcException(RpcError.methodNotFound(other))
-  }
-val peer = Peer(conn, clientHandler)
+val clientRoutes = RpcRoutes {
+  case "progress" =>
+    println(s"progress: ${RpcContext.current.params}")
+    Json.Null
+}
+val peer = Peer(conn, RpcHandler(clientRoutes))
 peer.request("build", None)
 ```
 
@@ -150,7 +150,7 @@ catch { case e: RpcException if e.error.code == RpcError.RequestCancelledCode =>
 
 When a request times out, or its calling thread is interrupted, the peer sends `$/cancelRequest`. The other side
 interrupts the handler and responds with -32800. Handlers that don't block can check
-`ctx.cancellation.throwIfCancelled()`.
+`RpcContext.current.cancellation.throwIfCancelled()`.
 
 ## HTTP
 
@@ -165,7 +165,7 @@ import ba.sake.ekser.sharaf.EkserRoutes
 ```
 
 Responses come back as `200` with JSON, errors included. A request with only notifications gets `204 No Content`.
-HTTP can't call the client back, so `ctx.peer` is `None`.
+HTTP can't call the client back, so `RpcContext.current.peer` is `None`.
 
 The client uses sttp. The caller owns the backend and closes it:
 
@@ -184,9 +184,29 @@ import ba.sake.ekser.sttp.SttpRpcClient
 }
 ```
 
+## Grouping methods
+
+Routes are partial functions, so methods can live in separate groups, one per feature or per OpenRPC tag, and be
+merged into one handler. The first group that matches a method wins:
+
+```scala
+val mathRoutes = RpcRoutes {
+  case "add"    => ...
+  case "divide" => throw RpcException(RpcError.notImplemented("divide"))
+}
+val userRoutes = RpcRoutes {
+  case "whoami" => ...
+}
+val handler = RpcHandler(RpcRoutes.merge(Seq(mathRoutes, userRoutes)))
+```
+
+`RpcError.notImplemented` is for a method that exists but has no implementation yet. JSON-RPC has no code for that, so
+ekser uses -32000, the first code of the range the spec leaves to servers.
+
 ## Middleware
 
-Handlers compose like Sharaf handlers:
+Handlers compose like Sharaf handlers. An `RpcHandler` is also a plain function from `RpcContext` to the result, for
+the rare handler that doesn't fit routes:
 
 ```scala
 val app = RpcHandler.logging( // one log line per call

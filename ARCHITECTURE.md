@@ -18,7 +18,7 @@ HTTP skips the two middle layers, because HTTP already frames messages and pairs
 ```mermaid
 flowchart TB
     subgraph app["Your code"]
-        handler["RpcHandler<br/>(hand-written, or XServer from openapi4s)"]
+        handler["RpcHandler<br/>(RpcHandler(routes), or XServer from openapi4s)"]
         caller["Calling code<br/>(directly, or XClient from openapi4s)"]
     end
 
@@ -58,6 +58,10 @@ classDiagram
     class RpcHandler {
         <<trait>>
         handle(ctx: RpcContext) Json
+    }
+    class RpcRoutes {
+        definition: RpcContext ?=> PartialFunction[String, Json]
+        merge(routes)$ RpcRoutes
     }
     class RpcContext {
         method: String
@@ -110,6 +114,7 @@ classDiagram
     Peer --> Dispatcher : incoming calls
     Dispatcher --> RpcHandler : calls
     RpcHandler ..> RpcContext : gets
+    RpcHandler ..> RpcRoutes : RpcHandler(routes)
     RpcContext --> RpcClient : peer, to call back
     Message <|-- Request
     Message <|-- Notification
@@ -118,6 +123,10 @@ classDiagram
 
 `Request` and `Notification` are both `Message.Call`s. `RpcContext.peer` is the `Peer` itself on duplex
 transports, so a handler can call the other side back. Over HTTP it's `None`.
+
+`RpcHandler(routes)` turns `RpcRoutes` into a handler: it puts the `RpcContext` in scope as a given (read with
+`RpcContext.current`, like Sharaf's `Request.current`) and runs the route that matches the method, or answers -32601.
+Routes are partial functions, so `RpcRoutes.merge` combines groups of methods into one handler.
 
 ## A Unix socket server, step by step
 
@@ -237,7 +246,7 @@ sequenceDiagram
 ```
 
 If the handler throws `RpcException`, its error becomes the response. Any other exception is logged and becomes
--32603 with no details. Bad params (`ctx.paramsAs`) throw -32602. An unknown method should throw -32601.
+-32603 with no details. Bad params (`paramsAs`) throw -32602. `RpcHandler(routes)` answers -32601 for a method no route matches.
 
 ### Server push
 
@@ -357,6 +366,7 @@ come back as one array.
 | Error codes, `RpcException` | `ekser-core/src/ba/sake/ekser/RpcError.scala` |
 | Params and results | `ekser-core/src/ba/sake/ekser/RpcParams.scala` |
 | `RpcHandler`, `RpcContext`, `RpcClient`, `Cancellation`, middleware | `ekser-core/src/ba/sake/ekser/RpcHandler.scala` |
+| `RpcRoutes` | `ekser-core/src/ba/sake/ekser/RpcRoutes.scala` |
 | Protocol rules, batches | `ekser-core/src/ba/sake/ekser/Dispatcher.scala` |
 | Framing | `ekser-core/src/ba/sake/ekser/Framing.scala` |
 | `Connection`, `RunningServer` | `ekser-core/src/ba/sake/ekser/Connection.scala` |

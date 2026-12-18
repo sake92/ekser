@@ -31,6 +31,12 @@ final case class RpcContext(
   inline def paramsAs[A](using Mirror.ProductOf[A], JsonRW[A]): A = RpcParams.as[A](params)
 }
 
+object RpcContext {
+
+  /** The call being handled, inside [[RpcRoutes]]. Like Sharaf's `Request.current`. */
+  def current(using ctx: RpcContext): RpcContext = ctx
+}
+
 /** What a client needs: generated clients call through it, and handlers use it to call the other side. */
 trait RpcClient {
 
@@ -51,6 +57,12 @@ final class Cancellation {
 }
 
 object RpcHandler {
+
+  /** Runs the route that matches the method; -32601 when none does. */
+  def apply(routes: RpcRoutes): RpcHandler = ctx => {
+    given RpcContext = ctx
+    routes.definition.applyOrElse(ctx.method, method => throw RpcException(RpcError.methodNotFound(method)))
+  }
 
   /** Rejects every call with -32601. */
   val methodNotFound: RpcHandler = ctx => throw RpcException(RpcError.methodNotFound(ctx.method))

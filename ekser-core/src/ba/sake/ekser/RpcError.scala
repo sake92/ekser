@@ -17,6 +17,11 @@ object RpcError {
   val InternalErrorCode = -32603
   val RequestCancelledCode = -32800
 
+  /** The method exists but has no implementation yet. JSON-RPC has no code for this, so ekser takes the first one of
+    * the range the spec leaves to servers (-32000 to -32099).
+    */
+  val NotImplementedCode = -32000
+
   def parseError(details: String): RpcError = RpcError(ParseErrorCode, s"Parse error: $details")
   def invalidRequest(details: String): RpcError = RpcError(InvalidRequestCode, s"Invalid Request: $details")
   def methodNotFound(method: String): RpcError = RpcError(MethodNotFoundCode, s"Method not found: $method")
@@ -24,6 +29,7 @@ object RpcError {
   def internalError(details: String): RpcError = RpcError(InternalErrorCode, s"Internal error: $details")
   val internalError: RpcError = RpcError(InternalErrorCode, "Internal error")
   val requestCancelled: RpcError = RpcError(RequestCancelledCode, "Request cancelled")
+  def notImplemented(method: String): RpcError = RpcError(NotImplementedCode, s"Not implemented: $method")
 
   /** Reads an error object; one that doesn't fit the spec becomes an internal error that keeps it as `data`. */
   def fromJsonAst(json: Json): RpcError = json match {
