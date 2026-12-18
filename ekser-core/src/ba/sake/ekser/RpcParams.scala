@@ -36,7 +36,9 @@ object RpcParams {
 
   /** Decodes incoming params into a case class whose fields are the method's params: field names are the param names,
     * field order their positions, so params sent by name and by position both work. `Option` fields may be absent or
-    * `null`. Throws [[RpcException]] (invalid params) when the params don't fit.
+    * `null`. Unknown params, by name or past the last position, are ignored, so a newer client can send an optional
+    * param an older server doesn't know yet. Throws [[RpcException]] (invalid params) when a param is missing or
+    * mistyped.
     *
     * {{{
     * case class AddParams(a: Int, b: Int) derives JsonRW
@@ -49,13 +51,8 @@ object RpcParams {
   private def decode[A: JsonRW](params: Option[Json], names: Seq[String]): A = {
     val fields = params match {
       case None | Some(Json.Null) => VectorMap.empty
-      case Some(Json.Arr(values)) =>
-        if values.size > names.size then invalid(s"expected at most ${names.size} params, got ${values.size}")
-        VectorMap.from(names.zip(values))
-      case Some(Json.Obj(fields)) =>
-        val unknown = fields.keySet -- names
-        if unknown.nonEmpty then invalid(s"unknown params: ${unknown.mkString(", ")}")
-        fields
+      case Some(Json.Arr(values)) => VectorMap.from(names.zip(values))
+      case Some(Json.Obj(fields)) => fields
       case Some(other) => invalid(s"params must be an array or an object, got: ${other.toJson()}")
     }
     try (Json.Obj(fields): Json).toJson().parseJson[A]

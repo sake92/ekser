@@ -57,7 +57,8 @@ val handler = RpcHandler(routes)
 
 `paramsAs` decodes the params into a case class, which can be local to the method's `case`. Its field names are the
 param names and its field order their positions, so params sent by name (`{"a": 2, "b": 3}`) and by position
-(`[2, 3]`) both work. `Option` fields may be left out. A missing, unknown or mistyped param is answered with -32602.
+(`[2, 3]`) both work. `Option` fields may be left out. A missing or mistyped param is answered with -32602. Unknown params are ignored, so a newer client can send
+an optional param an older server doesn't know yet.
 For anything else, `RpcContext.current.params` is the raw JSON.
 
 `RpcContext.current` is the call being handled, like Sharaf's `Request.current`: its method, params, id, the other

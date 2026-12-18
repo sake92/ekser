@@ -53,13 +53,19 @@ class RpcParamsSuite extends munit.FunSuite {
     do assertEquals(as(params), Search(Pet("rex", None), None))
   }
 
-  test("missing, extra, unknown and mistyped params are invalid") {
+  test("unknown params are ignored, by name, by position and nested") {
+    for params <- Seq(
+        """{"pet": {"name": "rex", "colour": "red"}, "limit": 3, "sort": "name"}""",
+        """[{"name": "rex"}, 3, "name"]"""
+      )
+    do assertEquals(as(params), Search(Pet("rex", None), Some(3)))
+  }
+
+  test("missing and mistyped params are invalid") {
     invalidParams(as("""{"limit": 3}"""))
     invalidParams(as("""[]"""))
     invalidParams(as("""[null]"""))
     invalidParams(RpcParams.as[Search](None))
-    invalidParams(as("""[{"name": "rex"}, 3, 4]"""))
-    invalidParams(as("""{"pet": {"name": "rex"}, "other": 1}"""))
     invalidParams(as("""[{"name": "rex"}, "x"]"""))
   }
 

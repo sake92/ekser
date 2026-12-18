@@ -89,13 +89,22 @@ class DispatcherSuite extends munit.FunSuite {
   test("invalid params") {
     checkError("""{"jsonrpc": "2.0", "method": "subtract", "params": [1], "id": 1}""", Json.Num("1"), -32602)
     checkError("""{"jsonrpc": "2.0", "method": "subtract", "params": ["a", 1], "id": 2}""", Json.Num("2"), -32602)
-    checkError("""{"jsonrpc": "2.0", "method": "subtract", "params": [1, 2, 3], "id": 3}""", Json.Num("3"), -32602)
     checkError(
       """{"jsonrpc": "2.0", "method": "subtract", "params": {"minuend": 1, "x": 2}, "id": 4}""",
       Json.Num("4"),
       -32602
     )
-    checkError("""{"jsonrpc": "2.0", "method": "sum", "params": {"d": 1}, "id": 5}""", Json.Num("5"), -32602)
+  }
+
+  test("unknown params are ignored") {
+    check(
+      """{"jsonrpc": "2.0", "method": "subtract", "params": [42, 23, 7], "id": 1}""",
+      Some("""{"jsonrpc": "2.0", "result": 19, "id": 1}""")
+    )
+    check(
+      """{"jsonrpc": "2.0", "method": "subtract", "params": {"minuend": 42, "subtrahend": 23, "x": 7}, "id": 2}""",
+      Some("""{"jsonrpc": "2.0", "result": 19, "id": 2}""")
+    )
   }
 
   test("unexpected exceptions become -32603 without details") {

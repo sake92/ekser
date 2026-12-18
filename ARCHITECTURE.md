@@ -246,7 +246,7 @@ sequenceDiagram
 ```
 
 If the handler throws `RpcException`, its error becomes the response. Any other exception is logged and becomes
--32603 with no details. Bad params (`paramsAs`) throw -32602. `RpcHandler(routes)` answers -32601 for a method no route matches.
+-32603 with no details. Missing or mistyped params (`paramsAs`) throw -32602; unknown ones are ignored. `RpcHandler(routes)` answers -32601 for a method no route matches.
 
 ### Server push
 
